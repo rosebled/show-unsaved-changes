@@ -46,8 +46,10 @@ const recentlyOpened: OpenedDocument[] = []
 
 const RENDER_DELAY = 50
 const HANDOVER_WINDOW = 2000
-// a save that is cancelled never sends onDidSaveTextDocument, so its flag expires
-const SAVE_FLAG_TIMEOUT = 5000
+// a save that is cancelled never sends onDidSaveTextDocument, so its flag expires; it
+// outlasts the time VS Code gives save participants such as format-on-save
+const saveFlagTimeout = () =>
+    Math.max(5000, vscode.workspace.getConfiguration('files').get<number>('participants.timeout', 5000)) + 1000
 
 const keyOf = (document: vscode.TextDocument) => document.uri.toString()
 
@@ -69,7 +71,7 @@ function setSaveInProgress(entry: TrackedDocument): void {
     entry.saveTimer = setTimeout(() => {
         entry.saveTimer = undefined
         entry.saveInProgress = false
-    }, SAVE_FLAG_TIMEOUT)
+    }, saveFlagTimeout())
 }
 
 function clearSaveInProgress(entry: TrackedDocument): void {
@@ -237,12 +239,17 @@ export function onClose(document: vscode.TextDocument): void {
     let handedOver = false
 
     if (marks) {
-        const openedIndex = recentlyOpened.findIndex((opened) => opened.key !== key && opened.text === text)
-        const opened = openedIndex >= 0 ? tracked.get(recentlyOpened[openedIndex].key) : undefined
-
         // only a document that still holds exactly this text and has no history of its
         // own may take the history over
-        if (opened && opened.document.getText() === text && !hasMarks(opened.history)) {
+        const eligible = (candidate: OpenedDocument) => {
+            const opened = candidate.key !== key && candidate.text === text ? tracked.get(candidate.key) : undefined
+
+            return !!opened && opened.document.getText() === text && !hasMarks(opened.history)
+        }
+        const openedIndex = recentlyOpened.findIndex(eligible)
+        const opened = openedIndex >= 0 ? tracked.get(recentlyOpened[openedIndex].key) : undefined
+
+        if (opened) {
             recentlyOpened.splice(openedIndex, 1)
             opened.history = entry.history
 

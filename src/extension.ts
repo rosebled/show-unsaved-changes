@@ -42,8 +42,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
             utils.readSettings()
 
-            const sameSchemes = (left: string[], right: string[]) =>
-                left.length === right.length && left.every((scheme) => right.includes(scheme))
+            const sameSchemes = (left: string[], right: string[]) => {
+                const a = new Set(left)
+                const b = new Set(right)
+
+                return a.size === b.size && [...a].every((scheme) => b.has(scheme))
+            }
             const trackingChanged = previous.gitPath !== utils.settings.gitPath ||
                 !sameSchemes(previous.schemeTypes, utils.settings.schemeTypes) ||
                 !sameSchemes(previous.schemeTypesIgnore, utils.settings.schemeTypesIgnore)
