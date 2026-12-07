@@ -33,6 +33,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             }
         }),
 
+        vscode.commands.registerCommand('showUnsavedChanges._gutterIcons', () => decorations.gutterIconUris()),
+
         vscode.workspace.onDidChangeConfiguration((event) => {
             if (!event.affectsConfiguration(utils.PKG_NAME)) {
                 return

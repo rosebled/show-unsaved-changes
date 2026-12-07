@@ -2,7 +2,7 @@
     "name": "show-unsaved-changes",
     "displayName": "Show Unsaved Changes",
     "description": "Notepad++ style change history for documents, in gutter and overview ruler",
-    "version": "2.0.0",
+    "version": "2.0.1",
     "publisher": "rosebled",
     "repository": "https://github.com/rosebled/show-unsaved-changes",
     "engines": {
@@ -15,6 +15,16 @@
         "onStartupFinished"
     ],
     "main": "./out/main",
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": "limited",
+            "description": "In Restricted Mode, the showUnsavedChanges.gitPath setting from the workspace is ignored, so a folder can't choose which program runs as git.",
+            "restrictedConfigurations": [
+                "showUnsavedChanges.gitPath"
+            ]
+        },
+        "virtualWorkspaces": true
+    },
     "contributes": {
         "commands": [
             {

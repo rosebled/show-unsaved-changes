@@ -45,11 +45,11 @@ Files tracked in git (present in `HEAD`) are left to the editor's own git gutter
 
 The extension isn't on a marketplace. Download the `.vsix` from the [latest release](https://github.com/rosebled/show-unsaved-changes/releases/latest), or build it yourself with `npm install` and `npm run package` (see [Development](#development)). Then install it:
 
-- **VS Code:** Extensions view → `…` menu → "Install from VSIX…", or `code --install-extension show-unsaved-changes-2.0.0.vsix`
+- **VS Code:** Extensions view → `…` menu → "Install from VSIX…", or `code --install-extension show-unsaved-changes-2.0.1.vsix`
 - **Devin:** Extensions view → `…` menu → "Install from VSIX…", or on macOS:
 
   ```sh
-  /Applications/Devin.app/Contents/Resources/app/bin/devin-desktop --install-extension show-unsaved-changes-2.0.0.vsix
+  /Applications/Devin.app/Contents/Resources/app/bin/devin-desktop --install-extension show-unsaved-changes-2.0.1.vsix
   ```
 
 Uninstall ctf0's original "Show Unsaved Changes" (`ctf0.show-unsaved-changes`) first if you have it. Both use the same settings and commands, so they can't run side by side.

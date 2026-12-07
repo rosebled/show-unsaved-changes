@@ -109,5 +109,8 @@ export async function gutterIconPath(context: vscode.ExtensionContext, state: Ma
 
     await vscode.workspace.fs.writeFile(file, Buffer.from(svg, 'utf8'))
 
-    return file
+    // On the desktop, global storage is a `vscode-userdata:` URI. The editor can't load a
+    // gutter icon from that scheme and leaves the gutter blank, so hand it the same path
+    // as a plain file URI.
+    return file.scheme === 'vscode-userdata' ? vscode.Uri.file(file.fsPath) : file
 }

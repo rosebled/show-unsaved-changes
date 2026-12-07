@@ -441,6 +441,21 @@ test('a file committed in a git repository is left to the native gutter', async 
     await closeDocument(document)
 })
 
+test('gutter icons are plain files the editor can load', async () => {
+    // The editor leaves the gutter blank for icons behind a vscode-userdata: URI, which
+    // is what global storage uses on the desktop.
+    const icons = await vscode.commands.executeCommand('showUnsavedChanges._gutterIcons')
+
+    assert.deepEqual(Object.keys(icons).sort(), ['modified', 'revertedToModified', 'revertedToOrigin', 'saved'])
+
+    for (const [state, value] of Object.entries(icons)) {
+        const uri = vscode.Uri.parse(value)
+
+        assert.equal(uri.scheme, 'file', `${state} icon ${value}`)
+        await vscode.workspace.fs.stat(uri)
+    }
+})
+
 /* -------------------------------------------------------------------------- */
 
 async function run() {

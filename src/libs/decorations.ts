@@ -7,6 +7,11 @@ import * as utils from './utils'
 // number wins for a line, which is why only one is applied per line.
 
 const decorationTypes = new Map<utils.MarkState, vscode.TextEditorDecorationType>()
+const gutterIcons = new Map<utils.MarkState, vscode.Uri>()
+
+/** The gutter icon of each state, for the integration tests. */
+export const gutterIconUris = (): Record<string, string> =>
+    Object.fromEntries([...gutterIcons].map(([state, uri]) => [state, uri.toString()]))
 
 // hex-to-rgba throws on anything else and an invalid gutter color would end up in the icon
 const colorPattern = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
@@ -39,6 +44,7 @@ async function buildDecorations(context: vscode.ExtensionContext): Promise<void>
             const color = validColor(styles.gutter[state], utils.defaultStyles.gutter[state])
 
             options.gutterIconPath = await utils.gutterIconPath(context, state, color)
+            gutterIcons.set(state, options.gutterIconPath as vscode.Uri)
             options.gutterIconSize = styles.gutter.size
         }
 
@@ -59,6 +65,7 @@ export function disposeDecorations(): void {
     }
 
     decorationTypes.clear()
+    gutterIcons.clear()
 }
 
 const stateName = (state: number): utils.MarkState | undefined => {

@@ -104,3 +104,8 @@
 - files tracked in `HEAD` are still left to the native git gutter
 - added a differential test against Scintilla and integration tests in a real VS Code extension host
 - added `npm run package` to build the `.vsix`, and Scintilla's license notice in `ThirdPartyNotices.txt`
+
+## 2.0.1
+
+- fix the gutter marks not showing: the icons were handed to the editor as `vscode-userdata:` URIs, which it can't load, so only the overview ruler showed marks
+- work in Restricted Mode (untrusted folders); there, a workspace can't set `showUnsavedChanges.gitPath`
