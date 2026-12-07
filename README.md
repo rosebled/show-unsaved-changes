@@ -43,7 +43,7 @@ Files tracked in git (present in `HEAD`) are left to the editor's own git gutter
 
 ## Install
 
-The extension isn't on a marketplace. Build the `.vsix` from this repository with `npm install` and `npm run package` (see [Development](#development)), then install it:
+The extension isn't on a marketplace. Download the `.vsix` from the [latest release](https://github.com/rosebled/show-unsaved-changes/releases/latest), or build it yourself with `npm install` and `npm run package` (see [Development](#development)). Then install it:
 
 - **VS Code:** Extensions view → `…` menu → "Install from VSIX…", or `code --install-extension show-unsaved-changes-2.0.0.vsix`
 - **Devin:** Extensions view → `…` menu → "Install from VSIX…", or on macOS:
