@@ -91,8 +91,8 @@ export function isSupportedScheme(uri: vscode.Uri): boolean {
 const iconDirectory = 'gutter'
 
 /**
- * Writes the thin bar SVG for a colour into the extension's global storage and returns
- * its uri. The colour is part of the file name so changing a colour takes effect
+ * Writes the thin bar SVG for a color into the extension's global storage and returns
+ * its uri. The color is part of the file name so changing a color takes effect
  * without having to rewrite the same file.
  */
 export async function gutterIconPath(context: vscode.ExtensionContext, state: MarkState, color: string): Promise<vscode.Uri> {

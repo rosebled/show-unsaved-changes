@@ -336,7 +336,7 @@ test('a file committed in a git repository is left to the native gutter', async 
 /* -------------------------------------------------------------------------- */
 
 async function run() {
-    const extension = vscode.extensions.getExtension('ctf0.show-unsaved-changes')
+    const extension = vscode.extensions.getExtension('rosebled.show-unsaved-changes')
 
     assert.ok(extension, 'extension not found')
     await extension.activate()

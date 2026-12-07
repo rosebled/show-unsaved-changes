@@ -87,9 +87,11 @@
 
 ## 2.0.0
 
+- published as `rosebled.show-unsaved-changes`, a standalone continuation of ctf0's extension
+
 - rework the extension to behave like Notepad++'s "Change History", which is Scintilla's change history
-    - marks are per character edition (**modified**, **saved**, **reverted to modified**, **reverted to origin**) with Notepad++'s colours, one mark per line, highest priority wins
-    - deletions are remembered, so typing and removing a character still marks the line, Enter at the end of a line marks that line, and undoing past a save point shows the reverted colours
+    - marks are per character edition (**modified**, **saved**, **reverted to modified**, **reverted to origin**) with Notepad++'s colors, one mark per line, highest priority wins
+    - deletions are remembered, so typing and removing a character still marks the line, Enter at the end of a line marks that line, and undoing past a save point shows the reverted colors
     - the history starts when a document opens and is kept by undo/redo instead of being recomputed as a diff
 - the history is tracked for every open document, including documents edited in the background
 - reloading a file from disk clears the history
@@ -97,7 +99,7 @@
 - **breaking:** `Clear Diff Indicators` became `Clear Change History` (`showUnsavedChanges.clearChangeHistory`)
 - **breaking:** removed the separate added/changed/deleted marks and the deleted content comment threads
 - **breaking:** removed `clearOnSave`, `showDiffOutput`, `terminalShellPath` and `debounceTime`
-- **breaking:** `showUnsavedChanges.styles` now holds `gutter`/`overview` colours for the four change history states
-- gutter icons are generated into the extension's global storage instead of `img/`, so changing a colour always takes effect
+- **breaking:** `showUnsavedChanges.styles` now holds `gutter`/`overview` colors for the four change history states
+- gutter icons are generated into the extension's global storage instead of `img/`, so changing a color always takes effect
 - files tracked in `HEAD` are still left to the native git gutter
 - added a differential test against Scintilla and integration tests in a real VS Code extension host
