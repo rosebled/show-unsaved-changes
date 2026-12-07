@@ -191,6 +191,83 @@ test('file outside git: edit, save, edit again, undo past the save point', async
     await closeDocument(document)
 })
 
+test('edits typed while the save checks git stay modified', async () => {
+    // a git that takes half a second makes the window between taking the save point and
+    // finishing the git lookup deterministic; it reports the file as not tracked
+    const fakeGit = path.join(workspaceRoot(), 'fake-git.sh')
+
+    await fs.writeFile(fakeGit, '#!/bin/sh\nsleep 0.5\nexit 1\n', {mode: 0o755})
+
+    const configuration = vscode.workspace.getConfiguration('showUnsavedChanges')
+
+    await configuration.update('gitPath', fakeGit, vscode.ConfigurationTarget.Global)
+    await delay(300)
+
+    const document = await openFile('plain.txt')
+    const editor = vscode.window.activeTextEditor
+
+    try {
+        await insert(editor, 0, 0, 'X')
+        await waitStates(document, (state) => state.states[0] === 3, 'modified line')
+
+        assert.ok(await document.save(), 'save failed')
+
+        // this edit lands while the save's git lookup is still running: the save point
+        // was already taken for the text that was written, so the edit is not saved
+        await insert(editor, 1, 0, 'Z')
+
+        const states = await waitStates(
+            document,
+            (state) => state.states[0] === 2 && state.states[1] === 3,
+            'line 0 saved and line 1 modified',
+        )
+
+        assert.deepEqual(states.states, [2, 3, 0, 0])
+    } finally {
+        await configuration.update('gitPath', 'git', vscode.ConfigurationTarget.Global)
+        await delay(200)
+    }
+
+    await vscode.commands.executeCommand('workbench.action.files.revert')
+    await delay(300)
+    await closeDocument(document)
+})
+
+test('edits applied by a save do not clear the history', async () => {
+    const document = await openFile('format.txt')
+    const editor = vscode.window.activeTextEditor
+
+    await insert(editor, 0, 0, 'X')
+    await waitStates(document, (state) => state.states[0] === 3, 'modified line')
+
+    // a formatter edits the document through the willSave event, during the save
+    const listener = vscode.workspace.onWillSaveTextDocument((event) => {
+        if (event.document.uri.toString() !== document.uri.toString()) {
+            return
+        }
+
+        event.waitUntil(Promise.resolve([vscode.TextEdit.insert(new vscode.Position(2, 0), 'F')]))
+    })
+
+    try {
+        assert.ok(await document.save(), 'save failed')
+    } finally {
+        listener.dispose()
+    }
+
+    // the formatter's edit is saved along with the rest, so both lines are saved marks
+    const saved = await waitStates(
+        document,
+        (state) => state.states[0] === 2 && state.states[2] === 2,
+        'saved lines',
+    )
+
+    assert.deepEqual(saved.states, [2, 0, 2, 0])
+    assert.equal(document.getText(), 'Xone\ntwo\nFthree\n')
+
+    await closeDocument(document)
+})
+
 test('external change on disk clears the history', async () => {
     const document = await openFile('external.txt')
     const editor = vscode.window.activeTextEditor
@@ -215,6 +292,37 @@ test('external change on disk clears the history', async () => {
     )
 
     assert.deepEqual(cleared.states, [0, 0, 0])
+
+    await closeDocument(document)
+})
+
+test('a reload that only changes one line clears the history', async () => {
+    const document = await openFile('reload.txt')
+
+    const entry = await statesOf(document)
+
+    assert.equal(entry.gitTracked, false)
+    assert.deepEqual(entry.states, Array.from({length: 21}, () => 0))
+
+    // the model is clean, so VS Code reloads it with a minimal line edit rather than one
+    // change replacing the whole document
+    const lines = Array.from({length: 20}, (_value, index) => index === 9 ? 'changed line' : `line ${index + 1}`)
+    const reloaded = `${lines.join('\n')}\n`
+    const file = vscode.Uri.file(path.join(workspaceRoot(), 'reload.txt'))
+
+    await fs.writeFile(file.fsPath, reloaded)
+    await delay(300)
+
+    await vscode.commands.executeCommand('workbench.action.files.revert')
+    await waitFor(async () => document.getText() === reloaded, 'reload from disk')
+
+    const cleared = await waitStates(
+        document,
+        (state) => state.states.every((value) => value === 0),
+        'history cleared after a partial reload',
+    )
+
+    assert.deepEqual(cleared.states, Array.from({length: 21}, () => 0))
 
     await closeDocument(document)
 })

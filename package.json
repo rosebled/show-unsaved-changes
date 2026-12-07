@@ -139,9 +139,8 @@
                     "items": {
                         "type": "string"
                     },
-                    "minItems": 1,
                     "uniqueItems": true,
-                    "description": "ignore this schemes & dont show warning message when requested"
+                    "description": "schemes that are never tracked"
                 },
                 "showUnsavedChanges.styles": {
                     "type": "object",
@@ -174,7 +173,7 @@
         "watch": "npm run esbuild",
         "pretest": "npm run esbuild",
         "test": "node ./test/suite/runTest.mjs",
-        "test:diff": "node --no-warnings --test test/differential.test.mjs"
+        "test:diff": "node --no-warnings --test test/changeHistory.test.mjs test/differential.test.mjs"
     },
     "devDependencies": {
         "@types/node": "^26.1.2",

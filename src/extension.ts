@@ -38,9 +38,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 return
             }
 
+            const previous = utils.settings
+
             utils.readSettings()
 
-            void decorations.rebuildDecorations(context).then(() => documents.refreshVisible())
+            const sameSchemes = (left: string[], right: string[]) =>
+                left.length === right.length && left.every((scheme) => right.includes(scheme))
+            const trackingChanged = previous.gitPath !== utils.settings.gitPath ||
+                !sameSchemes(previous.schemeTypes, utils.settings.schemeTypes) ||
+                !sameSchemes(previous.schemeTypesIgnore, utils.settings.schemeTypesIgnore)
+
+            void decorations.rebuildDecorations(context)
+                .then(() => trackingChanged ? documents.refreshTracking() : documents.refreshVisible())
+                .catch((error) => console.error('showUnsavedChanges: could not apply the settings', error))
         }),
     )
 

@@ -19,6 +19,8 @@ const root = path.resolve(here, '..', '..')
 
 const plainText = 'one\ntwo\nthree\n'
 
+const twentyLines = (count) => `${Array.from({length: count}, (_value, index) => `line ${index + 1}`).join('\n')}\n`
+
 function prepareWorkspace() {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'suc-workspace-'))
 
@@ -26,6 +28,8 @@ function prepareWorkspace() {
     fs.writeFileSync(path.join(workspace, 'external.txt'), plainText)
     fs.writeFileSync(path.join(workspace, 'closed.txt'), plainText)
     fs.writeFileSync(path.join(workspace, 'navigation.txt'), 'one\ntwo\nthree\nfour\n')
+    fs.writeFileSync(path.join(workspace, 'reload.txt'), twentyLines(20))
+    fs.writeFileSync(path.join(workspace, 'format.txt'), plainText)
 
     const repo = path.join(workspace, 'repo')
 

@@ -8,22 +8,44 @@ import * as utils from './utils'
 
 const decorationTypes = new Map<utils.MarkState, vscode.TextEditorDecorationType>()
 
-export async function rebuildDecorations(context: vscode.ExtensionContext): Promise<void> {
+// hex-to-rgba throws on anything else and an invalid gutter color would end up in the icon
+const colorPattern = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
+
+const validColor = (color: string | undefined, fallback: string): string =>
+    typeof color === 'string' && colorPattern.test(color) ? color : fallback
+
+// Rebuilds are chained, not run concurrently: a rebuild started while another is still
+// running only begins once the previous one has disposed and created its types, so no
+// decoration type can leak.
+let rebuildQueue: Promise<void> = Promise.resolve()
+
+export function rebuildDecorations(context: vscode.ExtensionContext): Promise<void> {
+    rebuildQueue = rebuildQueue
+        .then(() => buildDecorations(context))
+        .catch((error) => console.error('showUnsavedChanges: could not rebuild the decorations', error))
+
+    return rebuildQueue
+}
+
+async function buildDecorations(context: vscode.ExtensionContext): Promise<void> {
     disposeDecorations()
 
     const {styles} = utils.settings
 
     for (const state of utils.markStates) {
-        const color = styles.gutter[state]
         const options: vscode.DecorationRenderOptions = {}
 
         if (utils.settings.showInGutter) {
+            const color = validColor(styles.gutter[state], utils.defaultStyles.gutter[state])
+
             options.gutterIconPath = await utils.gutterIconPath(context, state, color)
             options.gutterIconSize = styles.gutter.size
         }
 
         if (utils.settings.showInOverView) {
-            options.overviewRulerColor = hexToRgba(styles.overview[state], styles.overview.opacity)
+            const color = validColor(styles.overview[state], utils.defaultStyles.overview[state])
+
+            options.overviewRulerColor = hexToRgba(color, styles.overview.opacity)
             options.overviewRulerLane = vscode.OverviewRulerLane.Right
         }
 

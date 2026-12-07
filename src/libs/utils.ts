@@ -50,12 +50,15 @@ export const defaultStyles: Styles = {
     },
 }
 
+const defaultSchemeTypes = ['file', 'untitled', 'vscode-userdata']
+const defaultSchemeTypesIgnore = ['vscode-terminal', 'output', 'git', 'vscode-chat-code-block']
+
 export let settings: Settings = {
     showInGutter      : true,
     showInOverView    : true,
     gitPath           : 'git',
-    schemeTypes       : ['file', 'untitled', 'vscode-userdata'],
-    schemeTypesIgnore : ['vscode-terminal', 'output', 'git', 'vscode-chat-code-block'],
+    schemeTypes       : defaultSchemeTypes,
+    schemeTypesIgnore : defaultSchemeTypesIgnore,
     styles            : defaultStyles,
 }
 
@@ -67,8 +70,8 @@ export function readSettings(): Settings {
         showInGutter      : config.get('showInGutter', true),
         showInOverView    : config.get('showInOverView', true),
         gitPath           : config.get('gitPath', 'git'),
-        schemeTypes       : config.get<string[]>('schemeTypes', ['file', 'untitled', 'vscode-userdata']),
-        schemeTypesIgnore : config.get<string[]>('schemeTypesIgnore', []),
+        schemeTypes       : config.get<string[]>('schemeTypes', defaultSchemeTypes),
+        schemeTypesIgnore : config.get<string[]>('schemeTypesIgnore', defaultSchemeTypesIgnore),
         styles            : {
             gutter   : {...defaultStyles.gutter, ...styles?.gutter},
             overview : {...defaultStyles.overview, ...styles?.overview},
@@ -102,7 +105,7 @@ export async function gutterIconPath(context: vscode.ExtensionContext, state: Ma
 
     await vscode.workspace.fs.createDirectory(directory)
 
-    const svg = `<svg width="10" height="40" viewPort="0 0 10 40" xmlns="http://www.w3.org/2000/svg"><polygon points="5,0 10,0 10,40 5,40" fill="${color}"/></svg>`
+    const svg = `<svg width="10" height="40" viewBox="0 0 10 40" xmlns="http://www.w3.org/2000/svg"><polygon points="5,0 10,0 10,40 5,40" fill="${color}"/></svg>`
 
     await vscode.workspace.fs.writeFile(file, Buffer.from(svg, 'utf8'))
 

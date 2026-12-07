@@ -10,11 +10,18 @@ import * as utils from './utils'
 // reloading from disk clears the history and closing drops it.
 
 type TrackedDocument = {
-    document    : vscode.TextDocument
-    history     : changeHistory.ChangeHistoryDocument
-    states      : number[]
-    gitTracked  : boolean
-    renderTimer : ReturnType<typeof setTimeout> | undefined
+    document       : vscode.TextDocument
+    history        : changeHistory.ChangeHistoryDocument
+    states         : number[]
+    gitTracked     : boolean
+    renderTimer    : ReturnType<typeof setTimeout> | undefined
+    saveInProgress : boolean
+    saveTimer      : ReturnType<typeof setTimeout> | undefined
+    reload         : ReloadCandidate | undefined
+}
+
+type ReloadCandidate = {
+    version : number
 }
 
 const tracked = new Map<string, TrackedDocument>()
@@ -39,11 +46,40 @@ const recentlyOpened: OpenedDocument[] = []
 
 const RENDER_DELAY = 50
 const HANDOVER_WINDOW = 2000
+// a save that is cancelled never sends onDidSaveTextDocument, so its flag expires
+const SAVE_FLAG_TIMEOUT = 5000
 
 const keyOf = (document: vscode.TextDocument) => document.uri.toString()
 
 // a document with nothing but original text has no history worth handing over
 const hasMarks = (history: changeHistory.ChangeHistoryDocument) => history.lineStates().some((state) => state > 0)
+
+/**
+ * A save (including the edits format-on-save applies through the willSave event) must not
+ * look like a reload from disk, so the document is flagged for its duration.
+ */
+function setSaveInProgress(entry: TrackedDocument): void {
+    entry.saveInProgress = true
+    entry.reload = undefined
+
+    if (entry.saveTimer) {
+        clearTimeout(entry.saveTimer)
+    }
+
+    entry.saveTimer = setTimeout(() => {
+        entry.saveTimer = undefined
+        entry.saveInProgress = false
+    }, SAVE_FLAG_TIMEOUT)
+}
+
+function clearSaveInProgress(entry: TrackedDocument): void {
+    if (entry.saveTimer) {
+        clearTimeout(entry.saveTimer)
+        entry.saveTimer = undefined
+    }
+
+    entry.saveInProgress = false
+}
 
 const prune = () => {
     const now = Date.now()
@@ -147,11 +183,14 @@ export async function track(document: vscode.TextDocument): Promise<void> {
     const history = handover?.history ?? changeHistory.create(text)
 
     const entry: TrackedDocument = {
-        document    : document,
+        document       : document,
         history,
-        states      : [],
-        gitTracked  : false,
-        renderTimer : undefined,
+        states         : [],
+        gitTracked     : false,
+        renderTimer    : undefined,
+        saveInProgress : false,
+        saveTimer      : undefined,
+        reload         : undefined,
     }
 
     tracked.set(key, entry)
@@ -183,19 +222,28 @@ export function onClose(document: vscode.TextDocument): void {
 
     tracked.delete(key)
 
+    if (entry.renderTimer) {
+        clearTimeout(entry.renderTimer)
+        entry.renderTimer = undefined
+    }
+
+    clearSaveInProgress(entry)
+
     // Save As the other way round: the new document was opened just before this one closed
     prune()
 
     const text = entry.history.getText()
-    const openedIndex = hasMarks(entry.history)
-        ? recentlyOpened.findIndex((opened) => opened.key !== key && opened.text === text)
-        : -1
+    const marks = hasMarks(entry.history)
+    let handedOver = false
 
-    if (openedIndex >= 0) {
-        const {key: openedKey} = recentlyOpened.splice(openedIndex, 1)[0]
-        const opened = tracked.get(openedKey)
+    if (marks) {
+        const openedIndex = recentlyOpened.findIndex((opened) => opened.key !== key && opened.text === text)
+        const opened = openedIndex >= 0 ? tracked.get(recentlyOpened[openedIndex].key) : undefined
 
-        if (opened) {
+        // only a document that still holds exactly this text and has no history of its
+        // own may take the history over
+        if (opened && opened.document.getText() === text && !hasMarks(opened.history)) {
+            recentlyOpened.splice(openedIndex, 1)
             opened.history = entry.history
 
             if (!opened.document.isDirty) {
@@ -203,15 +251,18 @@ export function onClose(document: vscode.TextDocument): void {
             }
 
             render(opened.document)
+            handedOver = true
         }
-    } else if (utils.isSupportedScheme(document.uri)) {
+    }
+
+    if (!handedOver && marks && utils.isSupportedScheme(document.uri)) {
         recentlyClosed.push({uri: key, text, history: entry.history, time: Date.now()})
     }
 
-    const editor = vscode.window.visibleTextEditors.find((visible) => visible.document === document)
-
-    if (editor) {
-        decorations.clear(editor)
+    for (const editor of vscode.window.visibleTextEditors) {
+        if (editor.document === document) {
+            decorations.clear(editor)
+        }
     }
 
     updateContext()
@@ -224,26 +275,36 @@ export async function onSave(document: vscode.TextDocument): Promise<void> {
         return
     }
 
+    // The save point belongs to the text that was written, so it is taken before the git
+    // lookup: edits typed while that lookup runs happen after this point and stay modified.
+    entry.reload = undefined
+    entry.history.setSavePoint()
+    render(document)
+
     // a save may be the first time the file exists in HEAD (git add + commit)
     git.forget(document.uri.fsPath)
 
+    let gitTracked = false
+
     try {
-        entry.gitTracked = await git.isTracked(document.uri)
+        gitTracked = await git.isTracked(document.uri)
     } catch {
-        entry.gitTracked = false
+        gitTracked = false
     }
 
-    entry.history.setSavePoint()
-    render(document)
+    // the document may have been closed or replaced (Save As) while git was checked
+    if (tracked.get(keyOf(document)) === entry) {
+        entry.gitTracked = gitTracked
+        render(document)
+    }
 }
 
 /**
  * Maps one editor change event onto the change history and the shadow text.
  *
- * `reason` is undefined for ordinary edits and for a reload from disk, so a reload is
- * recognised by its shape: one change replacing the whole document. Whether the
- * document ended up clean is only settled after the event (the dirty flag is updated
- * after change events are dispatched), so that decision is taken on the next tick.
+ * `reason` is undefined for ordinary edits and for a reload from disk, so every such
+ * change on a file document is a reload candidate; whether it really was one is settled
+ * on the next tick by `checkReload`.
  */
 export function onChange(event: vscode.TextDocumentChangeEvent): void {
     const entry = tracked.get(keyOf(event.document))
@@ -256,27 +317,21 @@ export function onChange(event: vscode.TextDocumentChangeEvent): void {
 
     try {
         const text = document.getText()
-        // change ranges refer to the document as it was before the change
-        const before = entry.history.getText()
-        const only = event.contentChanges.length === 1 ? event.contentChanges[0] : undefined
-        const replacesEverything = !!only &&
-            only.range.start.line === 0 && only.range.start.character === 0 &&
-            changeHistory.offsetAt(before, only.range.end.line, only.range.end.character) === before.length
 
         if (event.reason === vscode.TextDocumentChangeReason.Undo) {
-            undoUntil(entry, text)
+            entry.history.undoUntil(text)
         } else if (event.reason === vscode.TextDocumentChangeReason.Redo) {
-            redoUntil(entry, text)
+            entry.history.redoUntil(text)
         } else {
-            entry.history.applyContentChanges(event.contentChanges.map((change) => {
-                const start = changeHistory.offsetAt(before, change.range.start.line, change.range.start.character)
+            // change ranges refer to the document as it was before the change, so the
+            // changes are applied from the last one backwards to keep earlier offsets valid
+            const changes = [...event.contentChanges].sort((left, right) => right.rangeOffset - left.rangeOffset)
 
-                return {
-                    offset       : start,
-                    deleteLength : changeHistory.offsetAt(before, change.range.end.line, change.range.end.character) - start,
-                    text         : change.text,
-                }
-            }))
+            entry.history.applyContentChanges(changes.map((change) => ({
+                offset       : change.rangeOffset,
+                deleteLength : change.rangeLength,
+                text         : change.text,
+            })))
         }
 
         // Never let the shadow drift: anything that could not be replayed is applied as
@@ -285,9 +340,13 @@ export function onChange(event: vscode.TextDocumentChangeEvent): void {
             entry.history.resync(text)
         }
 
-        // only documents backed by a file on disk can be reloaded from it
-        if (replacesEverything && event.reason === undefined && document.uri.scheme === 'file') {
-            checkReload(entry, document)
+        // A reload from disk (or a revert) arrives as ordinary changes without a reason,
+        // and VS Code applies it as minimal edits, not as one whole document replacement.
+        // Events without content changes report a dirty state change (a save, an undo to
+        // the save point), and edits format-on-save applies happen during a save.
+        if (event.reason === undefined && event.contentChanges.length > 0 &&
+            document.uri.scheme === 'file' && !entry.saveInProgress) {
+            scheduleReloadCheck(entry, document)
         }
     } catch (error) {
         console.error(error)
@@ -303,44 +362,61 @@ export function onChange(event: vscode.TextDocumentChangeEvent): void {
 }
 
 /**
- * A change event that replaced the whole document and left it clean is a reload from
- * disk (or a revert): Notepad++ clears the change history when a file is reloaded.
+ * Checks on the next tick whether the change was a reload from disk: Notepad++ clears the
+ * change history when a file is reloaded. A reload puts exactly the file's content into
+ * the document, while an ordinary edit leaves the two different. The dirty flag is only
+ * updated after change events are dispatched, so it cannot be relied on here.
  */
-function checkReload(entry: TrackedDocument, document: vscode.TextDocument): void {
-    const version = document.version
+function scheduleReloadCheck(entry: TrackedDocument, document: vscode.TextDocument): void {
+    const candidate: ReloadCandidate = {version: document.version}
+    const key = keyOf(document)
+
+    entry.reload = candidate
 
     setTimeout(() => {
-        try {
-            if (document.version !== version || document.isDirty) {
-                return
-            }
-
-            entry.history.clear(document.getText())
-            render(document)
-        } catch (error) {
-            console.error(error)
-        }
+        void checkReload(entry, document, key, candidate)
     }, 0)
 }
 
-function undoUntil(entry: TrackedDocument, text: string): void {
-    const history = entry.history
-
-    // one editor undo may cover several of our groups
-    while (history.getText() !== text && history.canUndo()) {
-        if (!history.undoGroup()) {
-            break
+async function checkReload(
+    entry: TrackedDocument,
+    document: vscode.TextDocument,
+    key: string,
+    candidate: ReloadCandidate,
+): Promise<void> {
+    try {
+        if (entry.reload !== candidate || entry.saveInProgress) {
+            return
         }
-    }
-}
 
-function redoUntil(entry: TrackedDocument, text: string): void {
-    const history = entry.history
-
-    while (history.getText() !== text && history.canRedo()) {
-        if (!history.redoGroup()) {
-            break
+        if (tracked.get(key) !== entry || document.version !== candidate.version || document.isDirty) {
+            return
         }
+
+        let diskText: string
+
+        try {
+            diskText = new TextDecoder('utf-8', {fatal: true}).decode(await vscode.workspace.fs.readFile(document.uri))
+        } catch {
+            // a file that is not there (yet) or not UTF-8 cannot be compared
+            return
+        }
+
+        // the state may have moved on during the read, in particular a save may have
+        // completed, which makes the document match its file without being a reload
+        if (entry.reload !== candidate || entry.saveInProgress || tracked.get(key) !== entry) {
+            return
+        }
+
+        if (document.version !== candidate.version || document.isDirty || document.getText() !== diskText) {
+            return
+        }
+
+        entry.reload = undefined
+        entry.history.clear(diskText)
+        render(document)
+    } catch (error) {
+        console.error(error)
     }
 }
 
@@ -367,7 +443,20 @@ export function clearActiveChangeHistory(): void {
 }
 
 export function lineStatesFor(document: vscode.TextDocument): number[] {
-    return tracked.get(keyOf(document))?.states ?? []
+    const entry = tracked.get(keyOf(document))
+
+    if (!entry) {
+        return []
+    }
+
+    // navigation must not act on the states of a render that has not happened yet
+    if (entry.renderTimer) {
+        clearTimeout(entry.renderTimer)
+        entry.renderTimer = undefined
+        render(document)
+    }
+
+    return entry.states
 }
 
 export function isGitTracked(document: vscode.TextDocument): boolean {
@@ -382,7 +471,20 @@ export async function initialize(context: vscode.ExtensionContext): Promise<void
             void track(document)
         }),
         vscode.workspace.onDidCloseTextDocument(onClose),
+        vscode.workspace.onWillSaveTextDocument((event) => {
+            const entry = tracked.get(keyOf(event.document))
+
+            if (entry) {
+                setSaveInProgress(entry)
+            }
+        }),
         vscode.workspace.onDidSaveTextDocument((document) => {
+            const entry = tracked.get(keyOf(document))
+
+            if (entry) {
+                clearSaveInProgress(entry)
+            }
+
             void onSave(document)
         }),
         vscode.workspace.onDidChangeTextDocument(onChange),
@@ -393,12 +495,67 @@ export async function initialize(context: vscode.ExtensionContext): Promise<void
     await Promise.all(vscode.workspace.textDocuments.map((document) => track(document)))
 }
 
+/**
+ * Re-applies the scheme and git settings: documents that are no longer supported are
+ * dropped (clearing their decorations), newly supported ones start tracking, and the git
+ * tracking of every remaining document is looked up again with the new git path.
+ */
+export async function refreshTracking(): Promise<void> {
+    git.clearCache()
+
+    for (const [key, entry] of [...tracked]) {
+        if (utils.isSupportedScheme(entry.document.uri)) {
+            continue
+        }
+
+        tracked.delete(key)
+
+        if (entry.renderTimer) {
+            clearTimeout(entry.renderTimer)
+            entry.renderTimer = undefined
+        }
+
+        clearSaveInProgress(entry)
+
+        for (const editor of vscode.window.visibleTextEditors) {
+            if (editor.document === entry.document) {
+                decorations.clear(editor)
+            }
+        }
+    }
+
+    await Promise.all(vscode.workspace.textDocuments
+        .filter((document) => utils.isSupportedScheme(document.uri))
+        .map((document) => track(document)))
+
+    await Promise.all([...tracked.values()].map(async (entry) => {
+        let gitTracked = false
+
+        try {
+            gitTracked = await git.isTracked(entry.document.uri)
+        } catch {
+            gitTracked = false
+        }
+
+        if (tracked.get(keyOf(entry.document)) === entry && entry.gitTracked !== gitTracked) {
+            entry.gitTracked = gitTracked
+            render(entry.document)
+        }
+    }))
+
+    refreshVisible()
+}
+
 export function dispose(): void {
     for (const entry of tracked.values()) {
         if (entry.renderTimer) {
             clearTimeout(entry.renderTimer)
         }
+
+        clearSaveInProgress(entry)
     }
 
     tracked.clear()
+    recentlyClosed.length = 0
+    recentlyOpened.length = 0
 }

@@ -392,14 +392,23 @@ class EditionVector {
             return this.total + 1 // out of bounds to terminate
         }
 
-        for (const key of this.keys()) {
-            if (key > position) {
-                return key
+        const keys = this.keys()
+        let low = 0
+        let high = keys.length
+
+        // first key after the position
+        while (low < high) {
+            const middle = (low + high) >> 1
+
+            if (keys[middle] <= position) {
+                low = middle + 1
+            } else {
+                high = middle
             }
         }
 
         // partitions always have a boundary at the end of the text
-        return this.total
+        return low < keys.length ? keys[low] : this.total
     }
 
     pushDeletionAt(position: number, ec: EditionCount): void {
@@ -1128,6 +1137,43 @@ export class ChangeHistoryDocument {
         return this.undoHistory.canRedo()
     }
 
+    /**
+     * Undoes whole groups until the shadow text is `target`: one editor undo may cover
+     * several of our groups.
+     *
+     * The editor's undo grouping need not match ours, so the text may never be reached.
+     * In that case the groups are redone, and the caller resyncs from the state before
+     * the undo instead of unwinding the whole history (which would lose its marks).
+     */
+    undoUntil(target: string): void {
+        let undone = 0
+
+        while (this.text !== target && this.undoGroup()) {
+            undone++
+        }
+
+        if (this.text !== target) {
+            while (undone > 0 && this.redoGroup()) {
+                undone--
+            }
+        }
+    }
+
+    /** Redo counterpart of `undoUntil`. */
+    redoUntil(target: string): void {
+        let redone = 0
+
+        while (this.text !== target && this.redoGroup()) {
+            redone++
+        }
+
+        if (this.text !== target) {
+            while (redone > 0 && this.undoGroup()) {
+                redone--
+            }
+        }
+    }
+
     setSavePoint(): void {
         this.undoHistory.setSavePoint()
         this.changeHistory.setSavePoint()
@@ -1242,44 +1288,65 @@ export class ChangeHistoryDocument {
     lineStates(): number[] {
         const starts = this.lineStarts()
         const total = this.text.length
-        const states: number[] = []
+        const states = new Array<number>(starts.length).fill(0)
 
-        for (let line = 0; line < starts.length; line++) {
-            const start = starts[line]
-            const lineNext = line < starts.length - 1 ? starts[line + 1] : total
-            let bits = 0
+        // One pass over the insertion runs: a run marks every line it touches.
+        let line = 0
 
-            for (let position = start; position < lineNext;) {
-                const edition = this.changeHistory.editionAt(position)
+        for (let position = 0; position < total;) {
+            const edition = this.changeHistory.editionAt(position)
+            let end = this.changeHistory.editionEndRun(position)
 
+            // a zero length run only exists at the end of the text; this guards the loop
+            if (end <= position) {
+                end = total
+            }
+
+            // skip the lines that ended before this run starts
+            while (line + 1 < starts.length && starts[line + 1] <= position) {
+                line++
+            }
+
+            for (let touched = line; touched < starts.length && starts[touched] < end; touched++) {
                 if (edition) {
-                    bits |= 1 << (edition - 1)
+                    states[touched] |= 1 << (edition - 1)
                 }
-
-                const next = this.changeHistory.editionEndRun(position)
-
-                if (next <= position) {
-                    break
-                }
-
-                position = next
             }
 
-            const lineEnd = this.lineEnd(line, starts, total)
+            position = end
+        }
 
-            for (let position = start; position <= lineEnd;) {
-                bits |= this.changeHistory.editionDeletesAt(position)
+        // One pass over the deletion points in ascending order. A point belongs to the
+        // line whose text range contains it; on a CRLF the LF itself belongs to no line,
+        // as in Scintilla, so those deletion points are dropped.
+        const lineEnds = starts.map((_start, index) => this.lineEnd(index, starts, total))
 
-                const next = this.changeHistory.editionNextDelete(position)
+        line = 0
 
-                if (next <= position) {
-                    break
+        for (let position = 0; position <= total;) {
+            const bits = this.changeHistory.editionDeletesAt(position)
+
+            if (bits) {
+                while (line < starts.length && lineEnds[line] < position) {
+                    line++
                 }
 
-                position = next
+                if (line < starts.length && starts[line] <= position) {
+                    states[line] |= bits
+                }
             }
 
-            states.push(bits ? 32 - Math.clz32(bits) : 0)
+            const next = this.changeHistory.editionNextDelete(position)
+
+            if (next <= position) {
+                break
+            }
+
+            position = next
+        }
+
+        for (let index = 0; index < states.length; index++) {
+            states[index] = states[index] ? 32 - Math.clz32(states[index]) : 0
         }
 
         return states

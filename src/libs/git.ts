@@ -47,6 +47,11 @@ export function forget(fsPath: string): void {
     trackedCache.delete(fsPath)
 }
 
+/** Forgets every cached answer (e.g. after the git path changed). */
+export function clearCache(): void {
+    trackedCache.clear()
+}
+
 export async function isTracked(uri: vscode.Uri): Promise<boolean> {
     if (uri.scheme !== 'file') {
         return false
