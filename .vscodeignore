@@ -1,7 +1,10 @@
 typings/**
 src/**
+test/**
 **/*.map
 .*/
 *.vsix
 **/.eslintrc.json
 .DS_Store
+tsconfig.json
+.vscode-test/**

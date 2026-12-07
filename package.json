@@ -1,8 +1,8 @@
 {
     "name": "show-unsaved-changes",
     "displayName": "Show Unsaved Changes",
-    "description": "show unsaved changes for document in gutter (kinda like git)",
-    "version": "1.0.5",
+    "description": "Notepad++ style change history for documents, in gutter and overview ruler",
+    "version": "2.0.0",
     "publisher": "ctf0",
     "repository": "https://github.com/ctf0/vscode-show-unsaved-changes",
     "engines": {
@@ -30,8 +30,8 @@
                 "icon": "$(chevron-down)"
             },
             {
-                "command": "showUnsavedChanges.clearDocIndicators",
-                "title": "Clear Diff Indicators",
+                "command": "showUnsavedChanges.clearChangeHistory",
+                "title": "Clear Change History",
                 "category": "Show Unsaved Changes",
                 "icon": "$(clear-all)"
             }
@@ -53,7 +53,7 @@
                     "when": "sucFilePath"
                 },
                 {
-                    "command": "showUnsavedChanges.clearDocIndicators",
+                    "command": "showUnsavedChanges.clearChangeHistory",
                     "when": "sucFilePath"
                 }
             ],
@@ -75,7 +75,7 @@
                     "group": "navigation"
                 },
                 {
-                    "command": "showUnsavedChanges.clearDocIndicators",
+                    "command": "showUnsavedChanges.clearChangeHistory",
                     "when": "sucFilePath",
                     "group": "navigation"
                 }
@@ -90,7 +90,7 @@
                     "when": "sucFilePath"
                 },
                 {
-                    "command": "showUnsavedChanges.clearDocIndicators",
+                    "command": "showUnsavedChanges.clearChangeHistory",
                     "when": "sucFilePath"
                 }
             ]
@@ -99,44 +99,20 @@
             "title": "Show Unsaved Changes",
             "type": "object",
             "properties": {
-                "showUnsavedChanges.clearOnSave": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "clear decorations on file save"
-                },
                 "showUnsavedChanges.showInGutter": {
                     "type": "boolean",
                     "default": true,
-                    "description": "show changes in gutter"
+                    "description": "show change history marks in the gutter"
                 },
                 "showUnsavedChanges.showInOverView": {
                     "type": "boolean",
                     "default": true,
-                    "description": "show changes in overview"
-                },
-                "showUnsavedChanges.showDiffOutput": {
-                    "type": "boolean",
-                    "default": false,
-                    "markdownDescription": "show changes diff in output panel"
-                },
-                "showUnsavedChanges.debounceTime": {
-                    "type": "number",
-                    "default": 500,
-                    "minimum": 500,
-                    "markdownDescription": "ms to wait b4 checking for changes\n\n(increase the time if the editor became sluggish)"
+                    "description": "show change history marks in the overview ruler"
                 },
                 "showUnsavedChanges.gitPath": {
                     "type": "string",
                     "default": "git",
                     "markdownDescription": "global git path, [git-installation](https://git-scm.com/book/en/v2/Getting-Started-Installing-Git)."
-                },
-                "showUnsavedChanges.terminalShellPath": {
-                    "type": [
-                        "string",
-                        "null"
-                    ],
-                    "default": null,
-                    "description": "custom terminal shell path"
                 },
                 "showUnsavedChanges.schemeTypes": {
                     "type": "array",
@@ -172,42 +148,43 @@
                     "default": {
                         "overview": {
                             "opacity": 0.75,
-                            "add": "#2faf64",
-                            "change": "#FFCE57",
-                            "del": "#a31515"
+                            "modified": "#FF8000",
+                            "saved": "#00A000",
+                            "revertedToModified": "#A0C000",
+                            "revertedToOrigin": "#40A0BF"
                         },
                         "gutter": {
                             "size": "auto",
-                            "add": "#2faf64",
-                            "change": "#FFCE57",
-                            "del": "#a31515"
+                            "modified": "#FF8000",
+                            "saved": "#00A000",
+                            "revertedToModified": "#A0C000",
+                            "revertedToOrigin": "#40A0BF"
                         }
                     },
-                    "description": "decoration styles"
+                    "description": "decoration styles, the colors Notepad++ uses for its change history"
                 }
             }
         }
     },
     "scripts": {
         "vscode:prepublish": "npm run esbuild-base -- --pure:console.log --minify",
-        "esbuild-base": "esbuild ./src/extension.ts --bundle --outfile=out/main.js --external:vscode --external:execa --external:parse-git-diff --external:fs-extra --external:tmp-promise --format=cjs --platform=node",
+        "esbuild-base": "esbuild ./src/extension.ts --bundle --outfile=out/main.js --external:vscode --external:execa --format=cjs --platform=node",
         "esbuild": "npm run esbuild-base -- --sourcemap",
         "esbuild-watch": "npm run esbuild-base -- --sourcemap --watch",
-        "watch": "npm run esbuild"
+        "watch": "npm run esbuild",
+        "pretest": "npm run esbuild",
+        "test": "node ./test/suite/runTest.mjs",
+        "test:diff": "node --no-warnings --test test/differential.test.mjs"
     },
     "devDependencies": {
-        "@types/fs-extra": "^11.0.4",
-        "@types/vscode": "^1.110.0",
         "@types/node": "^26.1.2",
+        "@types/vscode": "^1.110.0",
+        "@vscode/test-electron": "^3.1.0",
         "esbuild": "^0.28.1",
         "typescript": "^7.0.2"
     },
     "dependencies": {
         "execa": "^10.0.0",
-        "fs-extra": "^11.4.0",
-        "hex-to-rgba": "^2.0.1",
-        "p-debounce": "^5.1.0",
-        "parse-git-diff": "^0.0.20",
-        "tmp-promise": "^3.0.3"
+        "hex-to-rgba": "^2.0.1"
     }
 }

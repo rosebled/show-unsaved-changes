@@ -1,92 +1,110 @@
-import fs from 'fs'
-import path from 'node:path'
 import * as vscode from 'vscode'
 
-export let config: vscode.WorkspaceConfiguration
-export let gutterConfig: any = {}
-export let overviewConfig: any = {}
-export let outputController: vscode.OutputChannel
-
 export const PKG_NAME = 'showUnsavedChanges'
-export const PKG_ID = 'show-unsaved-changes'
-export const PKG_LABEL = 'Show Unsaved Changes'
 
-export type DecorRange = {
-    name      : string
-    addKey    : vscode.TextEditorDecorationType
-    delKey    : vscode.TextEditorDecorationType
-    changeKey : vscode.TextEditorDecorationType
-    ranges: {
-        add    : vscode.Range[]
-        del    : vscode.DecorationOptions[]
-        change : vscode.Range[]
+export type MarkState = 'modified' | 'saved' | 'revertedToModified' | 'revertedToOrigin'
+
+/** Highest priority first, the order Notepad++ assigns marker numbers in. */
+export const markStates: MarkState[] = ['revertedToOrigin', 'saved', 'modified', 'revertedToModified']
+
+export type Styles = {
+    gutter: {
+        size: string
+        modified: string
+        saved: string
+        revertedToModified: string
+        revertedToOrigin: string
+    }
+    overview: {
+        opacity: number
+        modified: string
+        saved: string
+        revertedToModified: string
+        revertedToOrigin: string
     }
 }
 
-export type DocumentContent = {
-    name    : string
-    history: {
-        content   : string
-        lineCount : number
-    }
+export type Settings = {
+    showInGutter: boolean
+    showInOverView: boolean
+    gitPath: string
+    schemeTypes: string[]
+    schemeTypesIgnore: string[]
+    styles: Styles
 }
 
-export function checkForOutputOption(context) {
-    if (config.showDiffOutput) {
-        if (!outputController) {
-            outputController = vscode.window.createOutputChannel(PKG_LABEL, 'diff')
-
-            context.subscriptions.push(outputController)
-        }
-    } else {
-        if (outputController) {
-            outputController.dispose()
-        }
-    }
+export const defaultStyles: Styles = {
+    gutter : {
+        size               : 'auto',
+        modified           : '#FF8000',
+        saved              : '#00A000',
+        revertedToModified : '#A0C000',
+        revertedToOrigin   : '#40A0BF',
+    },
+    overview : {
+        opacity            : 0.75,
+        modified           : '#FF8000',
+        saved              : '#00A000',
+        revertedToModified : '#A0C000',
+        revertedToOrigin   : '#40A0BF',
+    },
 }
 
-export function getImgPath(type: string) {
-    return vscode.extensions.getExtension(`ctf0.${PKG_ID}`)!.extensionUri.path + `/img/${type}.svg`
+export let settings: Settings = {
+    showInGutter      : true,
+    showInOverView    : true,
+    gitPath           : 'git',
+    schemeTypes       : ['file', 'untitled', 'vscode-userdata'],
+    schemeTypesIgnore : ['vscode-terminal', 'output', 'git', 'vscode-chat-code-block'],
+    styles            : defaultStyles,
 }
 
-/* Config ------------------------------------------------------------------- */
-export async function readConfig(): Promise<void> {
-    config = vscode.workspace.getConfiguration(PKG_NAME)
-    overviewConfig = config.styles.overview
-    gutterConfig = config.styles.gutter
+export function readSettings(): Settings {
+    const config = vscode.workspace.getConfiguration(PKG_NAME)
+    const styles = config.get<Styles>('styles', defaultStyles)
 
-    await changeIconColor('add', gutterConfig.add)
-    await changeIconColor('del', gutterConfig.del)
-    await changeIconColor('change', gutterConfig.change)
-}
-
-export function changeIconColor(type: string, color: any) {
-    return new Promise((resolve) => fs.writeFile(
-        getImgPath(type),
-        `<svg width="10" height="40" viewPort="0 0 10 40" xmlns="http://www.w3.org/2000/svg"><polygon points="5,0 10,0 10,40 5,40" fill="${color}"/></svg>`,
-        () => {
-            resolve(true)
+    settings = {
+        showInGutter      : config.get('showInGutter', true),
+        showInOverView    : config.get('showInOverView', true),
+        gitPath           : config.get('gitPath', 'git'),
+        schemeTypes       : config.get<string[]>('schemeTypes', ['file', 'untitled', 'vscode-userdata']),
+        schemeTypesIgnore : config.get<string[]>('schemeTypesIgnore', []),
+        styles            : {
+            gutter   : {...defaultStyles.gutter, ...styles?.gutter},
+            overview : {...defaultStyles.overview, ...styles?.overview},
         },
-    ))
+    }
+
+    return settings
 }
 
-export function groupConsecutiveLines(list, key = 'lineNumber') {
-    return list.reduce((accumulator, currentValue) => {
-        const lastGroup = accumulator[accumulator.length - 1]
-        const lastItem = lastGroup?.[lastGroup.length - 1]
-        const currentKey = currentValue[key]
-        const lastKey = lastItem?.[key]
+export function isSupportedScheme(uri: vscode.Uri): boolean {
+    if (settings.schemeTypesIgnore.includes(uri.scheme)) {
+        return false
+    }
 
-        if (!lastGroup || lastKey !== currentKey - 1) {
-            accumulator.push([])
-        }
-
-        accumulator[accumulator.length - 1].push(currentValue)
-
-        return accumulator
-    }, [])
+    return settings.schemeTypes.includes(uri.scheme)
 }
 
-export function showMessage(msg) {
-    return vscode.window.showWarningMessage(`${PKG_LABEL}: ${msg}`)
+/* Gutter icons ------------------------------------------------------------- */
+
+const iconDirectory = 'gutter'
+
+/**
+ * Writes the thin bar SVG for a colour into the extension's global storage and returns
+ * its uri. The colour is part of the file name so changing a colour takes effect
+ * without having to rewrite the same file.
+ */
+export async function gutterIconPath(context: vscode.ExtensionContext, state: MarkState, color: string): Promise<vscode.Uri> {
+    const directory = vscode.Uri.joinPath(context.globalStorageUri, iconDirectory)
+    const name = `${state}-${color.replace(/[^a-zA-Z0-9]/g, '')}.svg`
+    const file = vscode.Uri.joinPath(directory, name)
+
+    await vscode.workspace.fs.createDirectory(directory)
+
+    const svg = `<svg width="10" height="40" viewPort="0 0 10 40" xmlns="http://www.w3.org/2000/svg"><polygon points="5,0 10,0 10,40 5,40" fill="${color}"/></svg>`
+
+    await vscode.workspace.fs.writeFile(file, Buffer.from(svg, 'utf8'))
+
+    return file
 }

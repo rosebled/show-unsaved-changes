@@ -1,36 +1,97 @@
 # Show Unsaved Changes
 
-show unsaved changes for document in gutter (kinda like git)
+Notepad++'s **Change History** for VS Code: every line tells you whether it was changed since the file was opened, and whether that change has been saved.
 
 ![demo](https://user-images.githubusercontent.com/7388088/72254779-b5281880-360d-11ea-92f7-1e8508f356aa.png)
 
-> ## v1.0+
+## How it works
 
-we now use vscode git diff which give us much more flexibility in showing the changes & also allows you to always get the same experiance regardless of the opened file.
+This is a port of the change history Scintilla ships with, the one Notepad++ uses for its "Change History" margins (and Devin inherits from VS Code). It tracks the document from the moment it opens, so it knows more than "diff against the saved file":
 
-- `file` docs
+| mark | meaning |
+| ---- | ------- |
+| 🟧 **modified** `#FF8000` | changed since the file was opened or last saved |
+| 🟩 **saved** `#00A000` | changed, and those changes are saved |
+| 🟨 **reverted to modified** `#A0C000` | undone back to a change that is still saved |
+| 🟦 **reverted to origin** `#40A0BF` | undone back to the content the file had when it was opened |
 
-    | file case    | diff provider |
-    | ------------ | ------------- |
-    | tracked      | native        |
-    | new + staged | custom        |
-    | untracked    | custom        |
-    | gitignored   | custom        |
-    | non-repo     | custom        |
+One mark per line, highest priority wins (reverted to modified > modified > saved > reverted to origin).
 
-- `vscode-userdata` docs (vscode settings/keybings) **"custom"**.
-- `untitled` docs **"use the custom gutter & overview ruler"**.
-- commands to jump between changes (`Go To Prev/Next Change`)
-- clear the current doc indicators (`Clear Diff Indicators`)
-    - incase you want to keep `showUnsavedChanges.clearOnSave: off` but the file changes became too noisy.
+Because the history keeps track of deletions too, some things behave differently from a diff:
 
-## Features
+- typing a character and removing it again still leaves the line marked (the deletion happened there)
+- pressing Enter at the end of a line marks that line, not the new empty line
+- saving turns the modified lines saved, but the marks stay until the document is closed
+- undoing back to the save point removes the marks of the edits made after it
+- undoing past the save point shows the reverted colours
+- deleting a whole line marks the line the deletion ends up on
 
-- show `added/changed/deleted` lines indicators in gutter & overview ruler
-- `deleted` lines can be accessed through the "gutter comment icon"
-- indicators persist after `save` so you can track what happened to the file (no git needed); clear them with `Clear Doc Indicators` or set `clearOnSave: true`
-- remove indicators on file `close`
+## Which files get marks
+
+Files that exist in `HEAD` are left to the editor's own git gutter, which already shows their unsaved changes. Everything else is marked here:
+
+| file case    | who draws the marks |
+| ------------ | ------------------- |
+| tracked      | native git gutter   |
+| new + staged | this extension      |
+| untracked    | this extension      |
+| gitignored   | this extension      |
+| non-repo     | this extension      |
+
+`untitled` and `vscode-userdata` documents are marked as well.
+
+## Commands
+
+- `Go To Prev Change` / `Go To Next Change` jump between the changed blocks, skipping the block you are in and wrapping around at the ends of the file (the same way Notepad++ does it)
+- `Clear Change History` forgets everything the document did so far and starts again from its current text, so it becomes the new baseline
+
+They are available from the editor context menu, the editor title bar and the command palette while the active document has marks.
+
+## Settings
+
+| setting | default | description |
+| ------- | ------- | ----------- |
+| `showUnsavedChanges.showInGutter` | `true` | show the marks in the gutter |
+| `showUnsavedChanges.showInOverView` | `true` | show the marks in the overview ruler |
+| `showUnsavedChanges.gitPath` | `git` | git executable used to find out which files are tracked |
+| `showUnsavedChanges.schemeTypes` | `["file", "untitled", "vscode-userdata"]` | document schemes to track |
+| `showUnsavedChanges.schemeTypesIgnore` | `["vscode-terminal", "output", "git", "vscode-chat-code-block"]` | document schemes to ignore |
+| `showUnsavedChanges.styles` | the Notepad++ colours | `gutter.size` and the `modified` / `saved` / `revertedToModified` / `revertedToOrigin` colours for the gutter and the overview ruler (`overview.opacity`) |
+
+```json
+"showUnsavedChanges.styles": {
+    "gutter": {
+        "size": "auto",
+        "modified": "#FF8000",
+        "saved": "#00A000",
+        "revertedToModified": "#A0C000",
+        "revertedToOrigin": "#40A0BF"
+    },
+    "overview": {
+        "opacity": 0.75,
+        "modified": "#FF8000",
+        "saved": "#00A000",
+        "revertedToModified": "#A0C000",
+        "revertedToOrigin": "#40A0BF"
+    }
+}
+```
 
 ## Notes
 
-- `git` must be installed globally because we use `git diff` to get the changes
+- `git` must be installed globally to tell tracked files apart from the ones this extension marks (`showUnsavedChanges.gitPath` points at another executable if needed)
+- reloading a file from disk starts a new history
+- the history of a document is dropped when it is closed; "Save As" moves it to the new document
+
+## Development
+
+```sh
+npm install
+npm run esbuild   # bundle into out/main.js
+npx tsc --noEmit -p .
+```
+
+Tests:
+
+- `npm run test:diff` compares the change history port in `src/libs/changeHistory.ts` against the real Scintilla (downloaded and built by `test/cpp/build-harness.sh`) for scripted and 500 random edit/undo/redo/save sequences
+- `npm test` runs the extension in a real VS Code extension host (`@vscode/test-electron`) and checks the marks through the internal `showUnsavedChanges._lineStates` command

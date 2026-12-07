@@ -1,260 +1,78 @@
 import hexToRgba from 'hex-to-rgba'
 import * as vscode from 'vscode'
-import * as compare from './Compare'
-import * as deletedContent from './deletedContent'
-import * as navigation from './navigation'
-import * as quickDiff from './quickDiff'
-import * as state from './state'
 import * as utils from './utils'
 
-/* Helpers ------------------------------------------------------------------ */
-export function isIgnored(document: vscode.TextDocument) {
-    return utils.config.schemeTypesIgnore.some((scheme: string) => scheme == document.uri.scheme)
-}
+/* Decorations -------------------------------------------------------------- */
+// One decoration type per change history state; the state with the highest marker
+// number wins for a line, which is why only one is applied per line.
 
-function createDecorator(type: string): vscode.TextEditorDecorationType {
-    let obj = {}
+const decorationTypes = new Map<utils.MarkState, vscode.TextEditorDecorationType>()
 
-    if (utils.config.showInGutter) {
-        obj = Object.assign(obj, {
-            gutterIconPath : utils.getImgPath(type),
-            gutterIconSize : utils.gutterConfig.size,
-        })
-    }
+export async function rebuildDecorations(context: vscode.ExtensionContext): Promise<void> {
+    disposeDecorations()
 
-    if (utils.config.showInOverView) {
-        obj = Object.assign(obj, {
-            overviewRulerColor : hexToRgba(utils.overviewConfig[type], utils.overviewConfig.opacity),
-            overviewRulerLane  : 2,
-        })
-    }
+    const {styles} = utils.settings
 
-    return vscode.window.createTextEditorDecorationType(obj)
-}
+    for (const state of utils.markStates) {
+        const color = styles.gutter[state]
+        const options: vscode.DecorationRenderOptions = {}
 
-/* Lifecycle ---------------------------------------------------------------- */
-export function initDecorator(document: vscode.TextDocument): void {
-    const {fileName, uri} = document
-    const fileScheme = uri.scheme
-
-    if (isIgnored(document)) {
-        return
-    }
-
-    if (!utils.config.schemeTypes.some((scheme: string) => scheme == fileScheme)) {
-        utils.showMessage(`file scheme type '${fileScheme}' is not supported`)
-
-        return
-    }
-
-    if (state.hasContentFor(fileName)) {
-        return
-    }
-
-    state.addDecorRange({
-        name      : fileName,
-        addKey    : createDecorator('add'),
-        delKey    : createDecorator('del'),
-        changeKey : createDecorator('change'),
-        ranges    : {
-            add    : [],
-            del    : [],
-            change : [],
-        },
-    })
-
-    state.addDocumentContent({
-        name    : fileName,
-        history : {
-            content   : document.getText(),
-            lineCount : document.lineCount,
-        },
-    })
-
-    quickDiff.notifySnapshotChanged(fileName)
-}
-
-export function reApplyDecors(editor: vscode.TextEditor | undefined, updateDecors: boolean = false, decor?: utils.DecorRange): void {
-    if (!editor) {
-        return
-    }
-
-    const {document} = editor
-    const {isClosed} = document
-
-    if (isClosed) {
-        return
-    }
-
-    decor = decor || state.getDecorRangesFor(document.fileName)
-
-    if (!decor) {
-        initDecorator(document)
-
-        return
-    }
-
-    if (document.uri.scheme !== 'untitled') {
-        return
-    }
-
-    if (updateDecors) {
-        decor.addKey.dispose()
-        decor.delKey.dispose()
-        decor.changeKey.dispose()
-
-        decor = Object.assign(decor, {
-            addKey    : createDecorator('add'),
-            delKey    : createDecorator('del'),
-            changeKey : createDecorator('change'),
-        })
-    }
-
-    const {ranges} = decor
-
-    editor.setDecorations(decor.addKey, ranges.add)
-    editor.setDecorations(decor.delKey, ranges.del)
-    editor.setDecorations(decor.changeKey, ranges.change)
-}
-
-async function updateDecors(document: vscode.TextDocument) {
-    const {fileName} = document
-
-    try {
-        // native scm owns this file → ext does nothing (no ranges, no diff output)
-        if (!(await quickDiff.isExtTracked(document.uri))) {
-            return
+        if (utils.settings.showInGutter) {
+            options.gutterIconPath = await utils.gutterIconPath(context, state, color)
+            options.gutterIconSize = styles.gutter.size
         }
 
-        let decor = state.getDecorRangesFor(fileName)
-
-        if (!decor) {
-            return
+        if (utils.settings.showInOverView) {
+            options.overviewRulerColor = hexToRgba(styles.overview[state], styles.overview.opacity)
+            options.overviewRulerLane = vscode.OverviewRulerLane.Right
         }
 
-        const snapshot = state.getLastSnapshotFor(fileName)
-        const results: compare.ContentComparisonResults[] = await compare.compareStreams(
-            snapshot.content,
-            document.getText(),
-            document.uri.scheme,
-        )
-
-        if (document.uri.scheme === 'untitled') {
-            deletedContent.storeDeletedLines(fileName, results, document.lineCount)
-
-            try {
-                await deletedContent.updateCommentThreads(document)
-            } catch (error) {
-                // console.error(error);
-            }
-        }
-
-        const add: vscode.Range[] = []
-        const del: vscode.DecorationOptions[] = []
-        const change: vscode.Range[] = []
-        const delAnchors = new Set<number>()
-        const changeLines = new Set(results.filter((result) => result.change).map((result) => result.lineNumber))
-
-        // ranges
-        for (const result of results) {
-            const lineNumber = result.lineNumber
-            const range = new vscode.Range(lineNumber, 0, lineNumber, 0)
-
-            // a line that is both a deletion anchor and a change shows as change
-            if (result.del == true && !changeLines.has(lineNumber)) {
-                const anchor = Math.max(0, Math.min(lineNumber, document.lineCount - 1))
-
-                if (!delAnchors.has(anchor)) {
-                    delAnchors.add(anchor)
-
-                    const option: vscode.DecorationOptions = {
-                        range : new vscode.Range(anchor, 0, anchor, 0),
-                    }
-
-                    del.push(option)
-                }
-            }
-
-            if (result.change == true) {
-                change.push(range)
-            }
-
-            if (result.add == true) {
-                add.push(range)
-            }
-        }
-
-        decor = Object.assign(decor, {
-            ranges : {
-                add,
-                del,
-                change,
-            },
-        })
-
-        const editor = vscode.window.visibleTextEditors.find((e) => e.document === document)
-
-        if (editor) {
-            reApplyDecors(editor, false, decor)
-        }
-
-        await navigation.setContext(true)
-    } catch (error) {
-        // console.error(error);
-
-        await resetAll(fileName)
+        decorationTypes.set(state, vscode.window.createTextEditorDecorationType(options))
     }
 }
 
-export async function resetAll(docFilename: string): Promise<void> {
-    const decor = state.getDecorRangesFor(docFilename)
-    const content = state.findDocumentsContentFor(docFilename)
-
-    await navigation.setContext(false)
-
-    if (!decor && !content) {
-        return
+export function disposeDecorations(): void {
+    for (const type of decorationTypes.values()) {
+        type.dispose()
     }
 
-    if (decor) {
-        decor.addKey.dispose()
-        decor.delKey.dispose()
-        decor.changeKey.dispose()
-
-        state.removeDecorRange(decor)
-    }
-
-    if (content) {
-        state.removeDocumentContent(content)
-    }
-
-    deletedContent.disposeThreadsFor(docFilename)
-    state.deletedLines.delete(docFilename)
-    state.deletedAt.delete(docFilename)
+    decorationTypes.clear()
 }
 
-export async function visibleEditors(updateDecors: boolean = false) {
-    for (const editor of vscode.window.visibleTextEditors) {
-        try {
-            reApplyDecors(editor, updateDecors)
-        } catch (error) {
-            // console.error(error);
-        }
+const stateName = (state: number): utils.MarkState | undefined => {
+    switch (state) {
+    case 1: return 'revertedToOrigin'
+    case 2: return 'saved'
+    case 3: return 'modified'
+    case 4: return 'revertedToModified'
+    default: return undefined
     }
 }
 
-/* Events ------------------------------------------------------------------- */
-export async function onTextDocumentChange(e: vscode.TextDocumentChangeEvent) {
-    const {document} = e
-    const editor = vscode.window.activeTextEditor
+export function apply(editor: vscode.TextEditor, states: number[]): void {
+    const ranges = new Map<utils.MarkState, vscode.Range[]>()
 
-    if (editor && editor.document === document) {
-        if (document.version > 1 && state.contentNotChanged(document)) {
-            await resetAll(document.fileName)
+    utils.markStates.forEach((state) => ranges.set(state, []))
 
-            return initDecorator(document)
+    for (let line = 0; line < states.length && line < editor.document.lineCount; line++) {
+        const name = stateName(states[line])
+
+        if (!name) {
+            continue
         }
 
-        return updateDecors(document)
+        const position = new vscode.Position(line, 0)
+
+        ranges.get(name)!.push(new vscode.Range(position, position))
+    }
+
+    for (const [state, type] of decorationTypes) {
+        editor.setDecorations(type, ranges.get(state) ?? [])
+    }
+}
+
+export function clear(editor: vscode.TextEditor): void {
+    for (const type of decorationTypes.values()) {
+        editor.setDecorations(type, [])
     }
 }

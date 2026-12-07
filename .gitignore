@@ -1,3 +1,9 @@
 out
 *.vsix
 yarn.lock
+node_modules
+.vscode-test/
+test/cpp/scintilla/
+test/cpp/scintilla.tgz
+test/cpp/harness
+test/cpp/harness.dSYM/

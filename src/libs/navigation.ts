@@ -1,67 +1,101 @@
 import * as vscode from 'vscode'
-import * as state from './state'
-
-/* Context ------------------------------------------------------------------ */
-export function setContext(val: boolean, key = 'sucFilePath') {
-    return vscode.commands.executeCommand('setContext', key, val)
-}
+import * as documents from './documents'
 
 /* Navigation --------------------------------------------------------------- */
-export function getNearestChangedLineNumber(direction: number): number {
-    const editor = vscode.window.activeTextEditor
+// Port of Notepad_plus::changedHistoryGoTo: skip the current contiguous block of
+// changed lines in the requested direction and wrap around at the ends.
 
-    if (editor && !state.contentNotChanged(editor.document)) {
-        const {document, selection} = editor
-        const lineNumbers = getLineNumbersList(document.fileName)
+const isMarked = (states: number[], line: number) => line >= 0 && line < states.length && states[line] > 0
 
-        if (lineNumbers.length) {
-            const currentLine = selection.active.line
-            let ln: number | undefined
-
-            // loop: after / last item in the list + go next
-            if (currentLine >= lineNumbers[lineNumbers.length - 1] && direction === 1) {
-                ln = lineNumbers[0]
-            }
-
-            // loop: before / first item in the list + go prev
-            if (currentLine <= lineNumbers[0] && direction === -1) {
-                ln = lineNumbers[lineNumbers.length - 1]
-            }
-
-            // normal: inside changes range
-            if (ln === undefined) {
-                if (direction === -1) {
-                    ln = lineNumbers.reverse().find((lineNumber) => currentLine > lineNumber)
-                } else {
-                    ln = lineNumbers.find((lineNumber) => currentLine < lineNumber)
-                }
-            }
-
-            if (ln !== undefined) {
-                const pos = new vscode.Position(ln, 0)
-                editor.selection = new vscode.Selection(pos, pos)
-                editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter)
-            }
+// Notepad++ uses SCI_MARKERPREVIOUS, which searches the start line too
+function markerPrevious(states: number[], lineStart: number): number {
+    for (let line = Math.min(lineStart, states.length - 1); line >= 0; line--) {
+        if (isMarked(states, line)) {
+            return line
         }
     }
 
-    return 0
+    return -1
 }
 
-function getLineNumbersList(fileName: string) {
-    const decor = state.getDecorRangesFor(fileName)
-    const lineNumbers: number[] = []
+export function goToNextChange(): void {
+    goTo(1)
+}
 
-    if (decor) {
-        const {ranges} = decor
-        lineNumbers.push(
-            ...ranges.add.map((range: vscode.Range) => range.start.line),
-            ...ranges.del.map((range: vscode.DecorationOptions) => range.range.start.line),
-            ...ranges.change.map((range: vscode.Range) => range.start.line),
-        )
+export function goToPrevChange(): void {
+    goTo(-1)
+}
 
-        return [...new Set(lineNumbers.sort((a, b) => a - b))]
+function goTo(direction: number): void {
+    const editor = vscode.window.activeTextEditor
+
+    if (!editor) {
+        return
     }
 
-    return []
+    const document = editor.document
+
+    // files in HEAD are left to the editor's own git gutter
+    if (documents.isGitTracked(document)) {
+        return
+    }
+
+    const states = documents.lineStatesFor(document)
+    const lastLine = Math.min(states.length, document.lineCount)
+
+    if (!states.some((state) => state > 0)) {
+        return
+    }
+
+    let line = -1
+    let blockIndicator = Math.min(editor.selection.active.line, Math.max(0, lastLine - 1))
+    const currentLine = blockIndicator
+
+    if (direction === 1) {
+        // start from currentLine (not currentLine + 1) in case currentLine is unchanged
+        // and the next line is changed
+        for (let index = currentLine; index < lastLine; index++) {
+            if (isMarked(states, index)) {
+                if (index !== blockIndicator) {
+                    line = index
+                    break
+                }
+
+                blockIndicator++
+            }
+        }
+
+        if (line === -1) {
+            // wrap around, "+ 1" because currentLine might be 0
+            for (let index = 0; index < currentLine + 1; index++) {
+                if (isMarked(states, index)) {
+                    line = index
+                    break
+                }
+            }
+        }
+    } else {
+        for (;;) {
+            line = markerPrevious(states, blockIndicator)
+
+            if (line === -1 || line !== blockIndicator) {
+                break
+            }
+
+            blockIndicator--
+        }
+
+        if (line === -1) {
+            line = markerPrevious(states, lastLine - 1)
+        }
+    }
+
+    if (line === -1) {
+        return
+    }
+
+    const position = new vscode.Position(line, 0)
+
+    editor.selection = new vscode.Selection(position, position)
+    editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter)
 }
