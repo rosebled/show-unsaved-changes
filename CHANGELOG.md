@@ -103,3 +103,4 @@
 - gutter icons are generated into the extension's global storage instead of `img/`, so changing a color always takes effect
 - files tracked in `HEAD` are still left to the native git gutter
 - added a differential test against Scintilla and integration tests in a real VS Code extension host
+- added `npm run package` to build the `.vsix`, and Scintilla's license notice in `ThirdPartyNotices.txt`

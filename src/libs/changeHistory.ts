@@ -8,6 +8,9 @@
  * Positions are UTF-16 offsets (VS Code offsets) instead of Scintilla's byte offsets.
  * Undo collection is always on; the historic epoch / restore APIs are not ported.
  * No `vscode` import: everything here works on plain strings.
+ *
+ * Scintilla is Copyright 1998-2021 by Neil Hodgson <neilh@scintilla.org>, used under the
+ * license reproduced in ThirdPartyNotices.txt.
  */
 
 export const changeOriginal = 0

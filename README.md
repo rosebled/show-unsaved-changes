@@ -1,49 +1,70 @@
 # Show Unsaved Changes
 
-Notepad++'s **Change History** for VS Code: every line tells you whether it was changed since the file was opened, and whether that change has been saved.
+Notepad++'s **Change History** margin for VS Code and editors built on it, such as Devin. Every line shows whether it changed since the file was opened, and whether that change is saved.
 
-## How it works
+The marks come from a port of Scintilla's change history, the code Notepad++ itself uses. The port is tested against Scintilla's own source, so the marks match Notepad++ line for line.
 
-This is a port of Scintilla's change history, the editor component behind Notepad++'s "Change History" margin. It works in VS Code and editors built on it, such as Devin. It tracks the document from the moment it opens, so it knows more than "diff against the saved file":
+## The marks
 
 | mark | meaning |
 | ---- | ------- |
-| 🟧 **modified** `#FF8000` | changed since the file was opened or last saved |
-| 🟩 **saved** `#00A000` | changed, and those changes are saved |
+| 🟧 **modified** `#FF8000` | changed and not saved yet |
+| 🟩 **saved** `#00A000` | changed, and the change is saved |
 | 🟨 **reverted to modified** `#A0C000` | undone past the last save, back to an earlier change |
-| 🟦 **reverted to origin** `#40A0BF` | undone back to the content the file had when it was opened |
+| 🟦 **reverted to origin** `#40A0BF` | undone past the last save, back to the text the file had when it was opened |
 
-One mark per line, highest priority wins (reverted to modified > modified > saved > reverted to origin).
+Each line gets one mark. When a line has several states, the highest one wins: reverted to modified, then modified, then saved, then reverted to origin. The marks show in the gutter and in the overview ruler next to the scrollbar.
 
-Because the history keeps track of deletions too, some things behave differently from a diff:
+## How it behaves
 
-- typing a character and removing it again still leaves the line marked (the deletion happened there)
-- pressing Enter at the end of a line marks that line, not the new empty line
-- saving turns the modified lines saved, but the marks stay until the document is closed
-- undoing back to the save point removes the marks of the edits made after it
-- undoing past the save point shows the reverted colors
-- deleting a whole line marks the line the deletion ends up on
+The history follows your edits, not a comparison with the file on disk, so it works like Notepad++ rather than like a diff:
+
+- **Saving keeps the marks.** Orange lines turn green, and stay green until you close the file.
+- **Undo is tracked.** Undoing back to the last save removes the marks of the edits made after it. Undoing past the save shows the two "reverted" colors.
+- **Every edit counts.** Typing a character and deleting it again still leaves the line orange, because a deletion happened there.
+- **Line breaks mark the line they're typed on.** Pressing Enter at the end of a line marks that line, not the new empty one. Deleting a whole line marks the line the deletion ends up on.
+- **The history starts when the file opens.** That includes files opened in the background, for example by an agent, and unsaved edits restored at startup, which become the starting point just as in Notepad++.
+- **Reloading clears the history.** When a file changes on disk and the editor reloads it, or you use "Revert File", the history starts again from the reloaded text.
+- **Closing drops the history.** "Save As" carries it over to the new file and turns it green.
 
 ## Which files get marks
 
-Files that exist in `HEAD` are left to the editor's own git gutter, which already shows their unsaved changes. Everything else is marked here:
+Files tracked in git (present in `HEAD`) are left to the editor's own git gutter. Everything else gets Notepad++ marks:
 
-| file case    | who draws the marks |
-| ------------ | ------------------- |
-| tracked      | native git gutter   |
-| new + staged | this extension      |
-| untracked    | this extension      |
-| gitignored   | this extension      |
-| non-repo     | this extension      |
+| file | marks come from |
+| ---- | --------------- |
+| tracked in git | the editor's git gutter |
+| new and staged | this extension |
+| untracked | this extension |
+| ignored by git | this extension |
+| outside a git repository | this extension |
+| untitled (never saved) | this extension |
+| settings and keybindings (`vscode-userdata`) | this extension |
 
-`untitled` and `vscode-userdata` documents are marked as well.
+## Install
+
+The extension isn't on a marketplace. Build the `.vsix` from this repository with `npm install` and `npm run package` (see [Development](#development)), then install it:
+
+- **VS Code:** Extensions view → `…` menu → "Install from VSIX…", or `code --install-extension show-unsaved-changes-2.0.0.vsix`
+- **Devin:** Extensions view → `…` menu → "Install from VSIX…", or on macOS:
+
+  ```sh
+  /Applications/Devin.app/Contents/Resources/app/bin/devin-desktop --install-extension show-unsaved-changes-2.0.0.vsix
+  ```
+
+Uninstall ctf0's original "Show Unsaved Changes" (`ctf0.show-unsaved-changes`) first if you have it. Both use the same settings and commands, so they can't run side by side.
+
+`git` must be installed to tell tracked files apart. Without it, every file gets Notepad++ marks.
 
 ## Commands
 
-- `Go To Prev Change` / `Go To Next Change` jump between the changed blocks, skipping the block you are in and wrapping around at the ends of the file (the same way Notepad++ does it)
-- `Clear Change History` forgets everything the document did so far and starts again from its current text, so it becomes the new baseline
+| command | what it does |
+| ------- | ------------ |
+| **Go To Next Change** (`showUnsavedChanges.goToNextChange`) | jumps to the next block of marked lines, skipping the block you're in and wrapping around at the end of the file, as Notepad++ does |
+| **Go To Prev Change** (`showUnsavedChanges.goToPrevChange`) | the same, backwards |
+| **Clear Change History** (`showUnsavedChanges.clearChangeHistory`) | forgets the history of the current file, so its current text becomes the starting point |
 
-They are available from the editor context menu, the editor title bar and the command palette while the active document has marks.
+They're in the command palette, the editor's right-click menu and the editor title bar whenever the current file has marks.
 
 ## Settings
 
@@ -51,10 +72,12 @@ They are available from the editor context menu, the editor title bar and the co
 | ------- | ------- | ----------- |
 | `showUnsavedChanges.showInGutter` | `true` | show the marks in the gutter |
 | `showUnsavedChanges.showInOverView` | `true` | show the marks in the overview ruler |
-| `showUnsavedChanges.gitPath` | `git` | git executable used to find out which files are tracked |
-| `showUnsavedChanges.schemeTypes` | `["file", "untitled", "vscode-userdata"]` | document schemes to track |
-| `showUnsavedChanges.schemeTypesIgnore` | `["vscode-terminal", "output", "git", "vscode-chat-code-block"]` | document schemes to ignore |
-| `showUnsavedChanges.styles` | the Notepad++ colors | `gutter.size` and the `modified` / `saved` / `revertedToModified` / `revertedToOrigin` colors for the gutter and the overview ruler (`overview.opacity`) |
+| `showUnsavedChanges.styles` | Notepad++'s colors | colors for each mark in the gutter and the overview ruler, plus `gutter.size` and `overview.opacity` (see below) |
+| `showUnsavedChanges.gitPath` | `git` | git executable used to find out which files git tracks |
+| `showUnsavedChanges.schemeTypes` | `["file", "untitled", "vscode-userdata"]` | document schemes that get marks |
+| `showUnsavedChanges.schemeTypesIgnore` | `["vscode-terminal", "output", "git", "vscode-chat-code-block"]` | document schemes that never get marks |
+
+Colors are hex values. An invalid color falls back to Notepad++'s default for that mark.
 
 ```json
 "showUnsavedChanges.styles": {
@@ -75,25 +98,37 @@ They are available from the editor context menu, the editor title bar and the co
 }
 ```
 
-## Notes
+## Upgrading from 1.x
 
-- `git` must be installed globally to tell tracked files apart from the ones this extension marks (`showUnsavedChanges.gitPath` points at another executable if needed)
-- reloading a file from disk starts a new history
-- the history of a document is dropped when it is closed; "Save As" moves it to the new document
+Version 2.0 replaces how changes are found, so some things from 1.x are gone or renamed:
+
+- The added, changed and deleted marks (green, yellow and red) are replaced by the four Notepad++ marks above.
+- The pop-ups showing deleted lines and the "Show Unsaved Changes" source control entry are gone.
+- **Clear Diff Indicators** is now **Clear Change History**.
+- The settings `clearOnSave`, `showDiffOutput`, `terminalShellPath` and `debounceTime` are removed. Saving always keeps the marks, as in Notepad++.
+- `styles` now takes `modified`, `saved`, `revertedToModified` and `revertedToOrigin` colors instead of `add`, `change` and `del`.
+
+## Limits
+
+- A reload isn't detected for files that aren't UTF-8 or that mix line endings. Reloading one of those keeps the history, and the reloaded lines turn orange.
+- Notepad++ has no git, so it marks every file. Here, files tracked in git get the editor's git gutter instead.
 
 ## Development
 
 ```sh
 npm install
-npm run esbuild   # bundle into out/main.js
-npx tsc --noEmit -p .
+npm run esbuild        # bundle into out/main.js
+npx tsc --noEmit -p .  # typecheck
+npm run package        # build show-unsaved-changes-<version>.vsix
 ```
 
 Tests:
 
-- `npm run test:diff` compares the change history port in `src/libs/changeHistory.ts` against the real Scintilla (downloaded and built by `test/cpp/build-harness.sh`) for scripted and 500 random edit/undo/redo/save sequences
-- `npm test` runs the extension in a real VS Code extension host (`@vscode/test-electron`) and checks the marks through the internal `showUnsavedChanges._lineStates` command
+- `npm run test:diff` runs the change history port (`src/libs/changeHistory.ts`) and the real Scintilla through 13 scripted scenarios and 500 random edit, undo, redo and save sequences, and checks that every line gets the same mark. The first run downloads Scintilla 5.6.0 and builds a small harness with `clang++` (`test/cpp/build-harness.sh`). It also includes a speed test on a 50,000-line file.
+- `npm test` runs the extension in a real VS Code instance (`@vscode/test-electron`, downloaded on first run) and checks the marks through the internal `showUnsavedChanges._lineStates` command. It covers typing, saving, undo past a save, edits during a save, format-on-save, reloads, closing and reopening, Save As, navigation and git-tracked files.
 
 ## Credits
 
-Based on [ctf0/vscode-show-unsaved-changes](https://github.com/ctf0/vscode-show-unsaved-changes) by ctf0. Licensed under GPL-3.0, like the original.
+Based on [ctf0/vscode-show-unsaved-changes](https://github.com/ctf0/vscode-show-unsaved-changes) by ctf0. The change history logic is ported from [Scintilla](https://www.scintilla.org/) by Neil Hodgson, as used in [Notepad++](https://notepad-plus-plus.org/).
+
+Licensed under GPL-3.0, like the original extension. Scintilla's license notice is in [ThirdPartyNotices.txt](ThirdPartyNotices.txt).

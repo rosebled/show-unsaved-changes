@@ -8,3 +8,4 @@ test/**
 .DS_Store
 tsconfig.json
 .vscode-test/**
+.gitignore
